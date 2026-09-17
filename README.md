@@ -11,7 +11,7 @@ UUIDs and returns an error listing valid options when a name does not match.
 
 | Tool | Description |
 |------|-------------|
-| `get_issue` | Fetch an issue by identifier |
+| `get_issue` | Fetch an issue by identifier, with its parent, children, related issues and Links panel |
 | `list_my_issues` | Issues assigned to the API key's owner |
 | `search_issues` | Full-text search with team/state/assignee filters |
 | `create_issue` | Create an issue on a team |

@@ -769,3 +769,80 @@ def test_update_issue_reports_a_missing_issue():
         return_value=httpx.Response(200, json={"data": {"issues": {"nodes": []}}})
     )
     assert "GOV-999" in server.update_issue("GOV-999", title="x")["error"]
+
+
+ISSUE_NODE_WITH_RELATIONSHIPS = {
+    **ISSUE_NODE,
+    "parent": {"identifier": "GOV-100", "title": "Widget epic", "state": {"name": "In Progress"}},
+    "children": {"nodes": []},
+    "relations": {"nodes": []},
+    "inverseRelations": {
+        "nodes": [
+            {
+                "type": "blocks",
+                "issue": {"identifier": "GOV-119", "title": "Land the split",
+                          "state": {"name": "Todo"}},
+            }
+        ]
+    },
+    "attachments": {
+        "nodes": [{"title": "Design doc", "url": "https://notion.so/doc", "subtitle": None}]
+    },
+}
+
+
+@respx.mock
+def test_get_issue_returns_relationships_and_links():
+    respx.post(LINEAR_API_URL).mock(
+        return_value=httpx.Response(
+            200, json={"data": {"issues": {"nodes": [ISSUE_NODE_WITH_RELATIONSHIPS]}}}
+        )
+    )
+    result = server.get_issue("GOV-123")
+    assert result["parent"]["identifier"] == "GOV-100"
+    assert result["related"] == [
+        {"type": "blocks", "direction": "incoming", "identifier": "GOV-119",
+         "title": "Land the split", "state": "Todo"}
+    ]
+    assert result["links"] == [
+        {"title": "Design doc", "url": "https://notion.so/doc", "subtitle": None}
+    ]
+    # The flat fields the tool already returned must survive the merge.
+    assert result["branch_name"] == "pius/gov-123-fix-the-widget"
+
+
+@respx.mock
+def test_get_issue_asks_linear_for_the_relationship_fields():
+    import json
+
+    route = respx.post(LINEAR_API_URL).mock(
+        return_value=httpx.Response(200, json={"data": {"issues": {"nodes": [ISSUE_NODE]}}})
+    )
+    server.get_issue("GOV-123")
+    query = json.loads(route.calls.last.request.content)["query"]
+    for field in ("parent", "children", "relations", "inverseRelations", "attachments"):
+        assert field in query
+
+
+@respx.mock
+def test_get_issue_still_works_when_linear_returns_no_relationship_fields():
+    respx.post(LINEAR_API_URL).mock(
+        return_value=httpx.Response(200, json={"data": {"issues": {"nodes": [ISSUE_NODE]}}})
+    )
+    result = server.get_issue("GOV-123")
+    assert result["parent"] is None
+    assert result["children"] == [] and result["related"] == [] and result["links"] == []
+
+
+@respx.mock
+def test_list_my_issues_does_not_pay_for_relationship_fields():
+    import json
+
+    route = respx.post(LINEAR_API_URL).mock(
+        return_value=httpx.Response(
+            200, json={"data": {"viewer": {"assignedIssues": {"nodes": [ISSUE_NODE]}}}}
+        )
+    )
+    server.list_my_issues(limit=1)
+    query = json.loads(route.calls.last.request.content)["query"]
+    assert "attachments" not in query and "inverseRelations" not in query

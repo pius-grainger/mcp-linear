@@ -148,7 +148,11 @@ def get_issue(identifier: str) -> dict:
     """
     Fetch a Linear issue by its human identifier, e.g. "GOV-123".
     Returns title, description, state, assignee, team, priority, labels, URL,
-    and the git branch name Linear suggests for the issue.
+    and the git branch name Linear suggests for the issue, plus its
+    relationships: `parent`, `children`, `related` (each with the relation
+    `type` and a `direction` — "outgoing" is this issue <type> the other,
+    "incoming" is the other <type> this issue), and `links` (the Links panel,
+    which the GitHub integration also fills with commit and PR links).
     """
     try:
         team_key, number = parse_identifier(identifier)
@@ -164,7 +168,7 @@ def get_issue(identifier: str) -> dict:
     found = fmt.nodes(data.get("issues"))
     if not found:
         return {"error": f"No Linear issue found with identifier {identifier}."}
-    return fmt.issue(found[0])
+    return {**fmt.issue(found[0]), **fmt.relationships(found[0])}
 
 
 @mcp.tool()
