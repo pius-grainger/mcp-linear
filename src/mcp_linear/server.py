@@ -148,7 +148,11 @@ def get_issue(identifier: str) -> dict:
     """
     Fetch a Linear issue by its human identifier, e.g. "GOV-123".
     Returns title, description, state, assignee, team, priority, labels, URL,
-    and the git branch name Linear suggests for the issue.
+    and the git branch name Linear suggests for the issue, plus its
+    relationships: `parent`, `children`, `related` (each with the relation
+    `type` and a `direction` — "outgoing" is this issue <type> the other,
+    "incoming" is the other <type> this issue), and `links` (the Links panel,
+    which the GitHub integration also fills with commit and PR links).
     """
     try:
         team_key, number = parse_identifier(identifier)
@@ -164,7 +168,7 @@ def get_issue(identifier: str) -> dict:
     found = fmt.nodes(data.get("issues"))
     if not found:
         return {"error": f"No Linear issue found with identifier {identifier}."}
-    return fmt.issue(found[0])
+    return {**fmt.issue(found[0]), **fmt.relationships(found[0])}
 
 
 @mcp.tool()
@@ -367,6 +371,7 @@ def update_issue(
     assignee: str | None = None,
     priority: int | None = None,
     labels: list[str] | None = None,
+    parent: str | None = None,
 ) -> dict:
     """
     Update fields on an existing Linear issue. Only the fields you pass are changed.
@@ -374,15 +379,20 @@ def update_issue(
     state, assignee, labels: names, resolved against the issue's own team.
     priority: 0 none, 1 urgent, 2 high, 3 medium, 4 low.
     Passing labels replaces the issue's labels entirely.
+    parent: identifier of the issue to make this one a sub-issue of, e.g.
+      "GOV-100"; it may be on another team. An empty string removes the parent.
+    The result includes `parent`, the identifier of the parent after the update.
     """
     if all(
         field is None
-        for field in (title, description, state, assignee, priority, labels)
+        for field in (title, description, state, assignee, priority, labels, parent)
     ):
         return {"error": f"Nothing to update on {identifier}. Pass at least one field."}
     invalid = _check_priority(priority)
     if invalid:
         return {"error": invalid}
+    if parent and parent.strip().upper() == (identifier or "").strip().upper():
+        return {"error": f"{identifier} cannot be its own parent."}
 
     resolver = _get_resolver()
     try:
@@ -405,6 +415,8 @@ def update_issue(
                 payload["labelIds"] = resolver.label_ids(team_id, labels)
         if assignee is not None:
             payload["assigneeId"] = resolver.user_id(assignee)
+        if parent is not None:
+            payload["parentId"] = resolver.issue_id(parent) if parent.strip() else None
     except ResolutionError as e:
         return _fail(e)
 
@@ -417,7 +429,8 @@ def update_issue(
     result = data.get("issueUpdate") or {}
     if not result.get("success"):
         return {"error": f"Linear rejected the update to {identifier}."}
-    return fmt.issue(result.get("issue") or {})
+    issue = result.get("issue") or {}
+    return {**fmt.issue(issue), "parent": (issue.get("parent") or {}).get("identifier")}
 
 
 def main() -> None:

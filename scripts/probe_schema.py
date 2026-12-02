@@ -68,7 +68,7 @@ EXPECTED_INPUT_FIELDS = {
         "teamId", "title", "description", "stateId", "assigneeId", "priority", "labelIds",
     ],
     "IssueUpdateInput": [
-        "title", "description", "stateId", "assigneeId", "priority", "labelIds",
+        "title", "description", "stateId", "assigneeId", "priority", "labelIds", "parentId",
     ],
     "CommentCreateInput": ["issueId", "body"],
 }

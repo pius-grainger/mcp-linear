@@ -769,3 +769,152 @@ def test_update_issue_reports_a_missing_issue():
         return_value=httpx.Response(200, json={"data": {"issues": {"nodes": []}}})
     )
     assert "GOV-999" in server.update_issue("GOV-999", title="x")["error"]
+
+
+PARENT_UUID_PAYLOAD = {
+    "data": {"issues": {"nodes": [{"id": "uuid-parent", "identifier": "GOV-100"}]}}
+}
+
+UPDATED_WITH_PARENT_PAYLOAD = {
+    "data": {
+        "issueUpdate": {
+            "success": True,
+            "issue": {**ISSUE_NODE, "parent": {"identifier": "GOV-100"}},
+        }
+    }
+}
+
+
+@respx.mock
+def test_update_issue_sets_the_parent_by_identifier():
+    import json
+
+    respx.post(LINEAR_API_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=ISSUE_UUID_PAYLOAD),
+            httpx.Response(200, json=PARENT_UUID_PAYLOAD),
+            httpx.Response(200, json=UPDATED_WITH_PARENT_PAYLOAD),
+        ]
+    )
+    result = server.update_issue("GOV-123", parent="gov-100")
+    body = json.loads(respx.calls.last.request.content)
+    assert body["variables"] == {"id": "uuid-1", "input": {"parentId": "uuid-parent"}}
+    # The mock answers whatever is asked; without this the real API never sends parent.
+    assert "parent { identifier }" in body["query"]
+    assert result["parent"] == "GOV-100"
+
+
+@respx.mock
+def test_update_issue_removes_the_parent_with_an_empty_string():
+    """`parent=""` detaches the issue; Linear takes a null parentId for that."""
+    import json
+
+    route = respx.post(LINEAR_API_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=ISSUE_UUID_PAYLOAD),
+            httpx.Response(200, json=UPDATED_PAYLOAD),
+        ]
+    )
+    result = server.update_issue("GOV-123", parent="")
+    assert json.loads(route.calls.last.request.content)["variables"]["input"] == {
+        "parentId": None
+    }
+    assert result["parent"] is None
+
+
+@respx.mock
+def test_update_issue_reports_a_missing_parent():
+    route = respx.post(LINEAR_API_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=ISSUE_UUID_PAYLOAD),
+            httpx.Response(200, json={"data": {"issues": {"nodes": []}}}),
+        ]
+    )
+    result = server.update_issue("GOV-123", parent="GOV-999")
+    assert "GOV-999" in result["error"]
+    assert route.call_count == 2
+
+
+@respx.mock
+def test_update_issue_rejects_the_issue_as_its_own_parent():
+    route = respx.post(LINEAR_API_URL)
+    result = server.update_issue("GOV-123", parent="gov-123")
+    assert "own parent" in result["error"]
+    assert route.call_count == 0
+
+
+ISSUE_NODE_WITH_RELATIONSHIPS = {
+    **ISSUE_NODE,
+    "parent": {"identifier": "GOV-100", "title": "Widget epic", "state": {"name": "In Progress"}},
+    "children": {"nodes": []},
+    "relations": {"nodes": []},
+    "inverseRelations": {
+        "nodes": [
+            {
+                "type": "blocks",
+                "issue": {"identifier": "GOV-119", "title": "Land the split",
+                          "state": {"name": "Todo"}},
+            }
+        ]
+    },
+    "attachments": {
+        "nodes": [{"title": "Design doc", "url": "https://notion.so/doc", "subtitle": None}]
+    },
+}
+
+
+@respx.mock
+def test_get_issue_returns_relationships_and_links():
+    respx.post(LINEAR_API_URL).mock(
+        return_value=httpx.Response(
+            200, json={"data": {"issues": {"nodes": [ISSUE_NODE_WITH_RELATIONSHIPS]}}}
+        )
+    )
+    result = server.get_issue("GOV-123")
+    assert result["parent"]["identifier"] == "GOV-100"
+    assert result["related"] == [
+        {"type": "blocks", "direction": "incoming", "identifier": "GOV-119",
+         "title": "Land the split", "state": "Todo"}
+    ]
+    assert result["links"] == [
+        {"title": "Design doc", "url": "https://notion.so/doc", "subtitle": None}
+    ]
+    # The flat fields the tool already returned must survive the merge.
+    assert result["branch_name"] == "pius/gov-123-fix-the-widget"
+
+
+@respx.mock
+def test_get_issue_asks_linear_for_the_relationship_fields():
+    import json
+
+    route = respx.post(LINEAR_API_URL).mock(
+        return_value=httpx.Response(200, json={"data": {"issues": {"nodes": [ISSUE_NODE]}}})
+    )
+    server.get_issue("GOV-123")
+    query = json.loads(route.calls.last.request.content)["query"]
+    for field in ("parent", "children", "relations", "inverseRelations", "attachments"):
+        assert field in query
+
+
+@respx.mock
+def test_get_issue_still_works_when_linear_returns_no_relationship_fields():
+    respx.post(LINEAR_API_URL).mock(
+        return_value=httpx.Response(200, json={"data": {"issues": {"nodes": [ISSUE_NODE]}}})
+    )
+    result = server.get_issue("GOV-123")
+    assert result["parent"] is None
+    assert result["children"] == [] and result["related"] == [] and result["links"] == []
+
+
+@respx.mock
+def test_list_my_issues_does_not_pay_for_relationship_fields():
+    import json
+
+    route = respx.post(LINEAR_API_URL).mock(
+        return_value=httpx.Response(
+            200, json={"data": {"viewer": {"assignedIssues": {"nodes": [ISSUE_NODE]}}}}
+        )
+    )
+    server.list_my_issues(limit=1)
+    query = json.loads(route.calls.last.request.content)["query"]
+    assert "attachments" not in query and "inverseRelations" not in query

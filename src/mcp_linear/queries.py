@@ -40,14 +40,40 @@ fragment IssueFields on Issue {
 }
 """
 
+# Relationship context for a single issue: what it hangs off, what hangs off it,
+# what it blocks or duplicates, and what is filed in its Links panel. Selected
+# only by the single-issue query — list and search results would pay for five
+# extra connections per row and never use them.
+#
+# Verified against the live API on 2026-09-17 with scripts/probe_schema.py:
+# `relations` names the other side `relatedIssue`, `inverseRelations` names it
+# `issue`, and `type` is a scalar (IssueRelationType introspects to zero
+# fields), so it must NOT be given a sub-selection.
+ISSUE_RELATIONSHIP_FIELDS = """
+fragment IssueRef on Issue {
+  identifier
+  title
+  state { name }
+}
+
+fragment IssueRelationships on Issue {
+  parent { ...IssueRef }
+  children(first: 20) { nodes { ...IssueRef } }
+  relations(first: 20) { nodes { type relatedIssue { ...IssueRef } } }
+  inverseRelations(first: 20) { nodes { type issue { ...IssueRef } } }
+  attachments(first: 50) { nodes { title url subtitle } }
+}
+"""
+
 # `issue(id:)` takes a UUID, so lookup by human identifier goes through a filter
 # on team key + issue number. NumberComparator takes a Float.
 ISSUE_BY_TEAM_AND_NUMBER = (
     ISSUE_FIELDS
+    + ISSUE_RELATIONSHIP_FIELDS
     + """
 query IssueByTeamAndNumber($teamKey: String!, $number: Float!) {
   issues(filter: {team: {key: {eq: $teamKey}}, number: {eq: $number}}, first: 1) {
-    nodes { ...IssueFields }
+    nodes { ...IssueFields ...IssueRelationships }
   }
 }
 """
@@ -169,7 +195,7 @@ ISSUE_UPDATE = (
 mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) {
   issueUpdate(id: $id, input: $input) {
     success
-    issue { ...IssueFields }
+    issue { ...IssueFields parent { identifier } }
   }
 }
 """

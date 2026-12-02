@@ -82,3 +82,58 @@ def test_nodes_unwraps_a_connection():
 def test_nodes_returns_an_empty_list_for_none_or_missing():
     assert fmt.nodes(None) == []
     assert fmt.nodes({}) == []
+
+
+RELATED_ISSUE = {
+    "identifier": "GOV-120",
+    "title": "Split the widget",
+    "state": {"name": "Todo"},
+}
+
+FULL_RELATIONSHIPS = {
+    "parent": {"identifier": "GOV-100", "title": "Widget epic", "state": {"name": "In Progress"}},
+    "children": {"nodes": [RELATED_ISSUE]},
+    "relations": {"nodes": [{"type": "blocks", "relatedIssue": RELATED_ISSUE}]},
+    "inverseRelations": {"nodes": [{"type": "blocks", "issue": {**RELATED_ISSUE, "identifier": "GOV-119"}}]},
+    "attachments": {"nodes": [{"title": "Design doc", "url": "https://notion.so/doc", "subtitle": "spec"}]},
+}
+
+
+def test_relationships_flattens_parent_and_children():
+    result = fmt.relationships(FULL_RELATIONSHIPS)
+    assert result["parent"] == {"identifier": "GOV-100", "title": "Widget epic", "state": "In Progress"}
+    assert result["children"] == [{"identifier": "GOV-120", "title": "Split the widget", "state": "Todo"}]
+
+
+def test_relationships_keeps_direction_of_each_relation():
+    related = fmt.relationships(FULL_RELATIONSHIPS)["related"]
+    assert {"type": "blocks", "direction": "outgoing", "identifier": "GOV-120",
+            "title": "Split the widget", "state": "Todo"} in related
+    assert {"type": "blocks", "direction": "incoming", "identifier": "GOV-119",
+            "title": "Split the widget", "state": "Todo"} in related
+
+
+def test_relationships_flattens_attachments_as_links():
+    assert fmt.relationships(FULL_RELATIONSHIPS)["links"] == [
+        {"title": "Design doc", "url": "https://notion.so/doc", "subtitle": "spec"}
+    ]
+
+
+def test_relationships_returns_empty_collections_when_the_issue_has_none():
+    result = fmt.relationships({"identifier": "GOV-1"})
+    assert result == {"parent": None, "children": [], "related": [], "links": []}
+
+
+def test_relationships_skips_a_relation_whose_other_side_is_missing():
+    node = {"relations": {"nodes": [{"type": "blocks", "relatedIssue": None}]}}
+    assert fmt.relationships(node)["related"] == []
+
+
+def test_relationships_never_leaks_a_uuid():
+    node = {
+        "parent": {"id": "uuid-parent", "identifier": "GOV-100", "title": "E", "state": None},
+        "relations": {"nodes": [{"id": "uuid-rel", "type": "blocks",
+                                 "relatedIssue": {"id": "uuid-rel-issue", **RELATED_ISSUE}}]},
+        "attachments": {"nodes": [{"id": "uuid-att", "title": "D", "url": "u", "subtitle": None}]},
+    }
+    assert "uuid" not in str(fmt.relationships(node))
