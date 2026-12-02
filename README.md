@@ -15,7 +15,7 @@ UUIDs and returns an error listing valid options when a name does not match.
 | `list_my_issues` | Issues assigned to the API key's owner |
 | `search_issues` | Full-text search with team/state/assignee filters |
 | `create_issue` | Create an issue on a team |
-| `update_issue` | Update fields on an existing issue |
+| `update_issue` | Update fields on an existing issue, including its parent (`parent=""` removes it) |
 | `get_comments` | Comments on an issue |
 | `add_comment` | Post a comment |
 | `list_teams` | Team keys and names |
@@ -77,6 +77,8 @@ Verified correct:
 - every field the three mutations send — `IssueCreateInput`, `IssueUpdateInput`
   and `CommentCreateInput` all accept `teamId`, `title`, `description`,
   `stateId`, `assigneeId`, `priority`, `labelIds`, `issueId` and `body` as used
+- `IssueUpdateInput.parentId` (checked 2026-12-02): a nullable `String`, where
+  null makes the issue top-level
 
 One divergence was found and fixed:
 

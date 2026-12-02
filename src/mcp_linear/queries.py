@@ -195,7 +195,7 @@ ISSUE_UPDATE = (
 mutation IssueUpdate($id: String!, $input: IssueUpdateInput!) {
   issueUpdate(id: $id, input: $input) {
     success
-    issue { ...IssueFields }
+    issue { ...IssueFields parent { identifier } }
   }
 }
 """

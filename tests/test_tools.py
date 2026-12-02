@@ -771,6 +771,78 @@ def test_update_issue_reports_a_missing_issue():
     assert "GOV-999" in server.update_issue("GOV-999", title="x")["error"]
 
 
+PARENT_UUID_PAYLOAD = {
+    "data": {"issues": {"nodes": [{"id": "uuid-parent", "identifier": "GOV-100"}]}}
+}
+
+UPDATED_WITH_PARENT_PAYLOAD = {
+    "data": {
+        "issueUpdate": {
+            "success": True,
+            "issue": {**ISSUE_NODE, "parent": {"identifier": "GOV-100"}},
+        }
+    }
+}
+
+
+@respx.mock
+def test_update_issue_sets_the_parent_by_identifier():
+    import json
+
+    respx.post(LINEAR_API_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=ISSUE_UUID_PAYLOAD),
+            httpx.Response(200, json=PARENT_UUID_PAYLOAD),
+            httpx.Response(200, json=UPDATED_WITH_PARENT_PAYLOAD),
+        ]
+    )
+    result = server.update_issue("GOV-123", parent="gov-100")
+    body = json.loads(respx.calls.last.request.content)
+    assert body["variables"] == {"id": "uuid-1", "input": {"parentId": "uuid-parent"}}
+    # The mock answers whatever is asked; without this the real API never sends parent.
+    assert "parent { identifier }" in body["query"]
+    assert result["parent"] == "GOV-100"
+
+
+@respx.mock
+def test_update_issue_removes_the_parent_with_an_empty_string():
+    """`parent=""` detaches the issue; Linear takes a null parentId for that."""
+    import json
+
+    route = respx.post(LINEAR_API_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=ISSUE_UUID_PAYLOAD),
+            httpx.Response(200, json=UPDATED_PAYLOAD),
+        ]
+    )
+    result = server.update_issue("GOV-123", parent="")
+    assert json.loads(route.calls.last.request.content)["variables"]["input"] == {
+        "parentId": None
+    }
+    assert result["parent"] is None
+
+
+@respx.mock
+def test_update_issue_reports_a_missing_parent():
+    route = respx.post(LINEAR_API_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=ISSUE_UUID_PAYLOAD),
+            httpx.Response(200, json={"data": {"issues": {"nodes": []}}}),
+        ]
+    )
+    result = server.update_issue("GOV-123", parent="GOV-999")
+    assert "GOV-999" in result["error"]
+    assert route.call_count == 2
+
+
+@respx.mock
+def test_update_issue_rejects_the_issue_as_its_own_parent():
+    route = respx.post(LINEAR_API_URL)
+    result = server.update_issue("GOV-123", parent="gov-123")
+    assert "own parent" in result["error"]
+    assert route.call_count == 0
+
+
 ISSUE_NODE_WITH_RELATIONSHIPS = {
     **ISSUE_NODE,
     "parent": {"identifier": "GOV-100", "title": "Widget epic", "state": {"name": "In Progress"}},
